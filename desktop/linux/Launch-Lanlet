@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Portable foreground launch, also usable in a terminal without a desktop opener.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "$0")" && pwd)
+open_manager() {
+  local line url
+  while IFS= read -r line; do
+    printf '%s\n' "$line"
+    if [[ $line =~ ^Lanlet\ Desktop\ (http://127\.0\.0\.1:[0-9]+/#[A-Za-z0-9_=-]+)$ ]]; then
+      url=${BASH_REMATCH[1]}
+      if command -v xdg-open >/dev/null; then
+        xdg-open "$url" </dev/null >/dev/null &
+      elif command -v gio >/dev/null; then
+        gio open "$url" </dev/null >/dev/null &
+      fi
+    fi
+  done
+}
+# A terminal or session manager may signal only the launcher's PID.
+exec "$root/lanlet" desktop --assets "$root/desktop" "$@" > >(open_manager)

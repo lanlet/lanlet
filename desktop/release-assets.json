@@ -1,0 +1,30 @@
+{
+  "version": "0.4.7",
+  "common": {
+    "README.md": "desktop/README.md",
+    "LICENSE": "LICENSE",
+    "THIRD-PARTY-NOTICES.txt": "docs/THIRD-PARTY-NOTICES.txt",
+    "desktop/app.js": "desktop/app.js",
+    "desktop/style.css": "desktop/style.css",
+    "desktop/index.html": "desktop/index.html",
+    "desktop/brand/identity/favicon.svg": "desktop/brand/identity/favicon.svg",
+    "desktop/brand/identity/lockup-en.svg": "desktop/brand/identity/lockup-en.svg",
+    "desktop/brand/identity/lockup-en-dark.svg": "desktop/brand/identity/lockup-en-dark.svg",
+    "desktop/brand/identity/mark.svg": "desktop/brand/identity/mark.svg",
+    "desktop/brand/identity/mark-dark.svg": "desktop/brand/identity/mark-dark.svg",
+    "Flutter-LICENSE.txt": "docs/Flutter-LICENSE.txt"
+  },
+  "linux": {
+    "lanlet-service": "desktop/linux/lanlet-service",
+    "Launch-Lanlet": "desktop/linux/Launch-Lanlet",
+    "hicolor/16x16/apps/lanlet.png": "desktop/linux/hicolor/16x16/apps/lanlet.png",
+    "hicolor/24x24/apps/lanlet.png": "desktop/linux/hicolor/24x24/apps/lanlet.png",
+    "hicolor/32x32/apps/lanlet.png": "desktop/linux/hicolor/32x32/apps/lanlet.png",
+    "hicolor/48x48/apps/lanlet.png": "desktop/linux/hicolor/48x48/apps/lanlet.png",
+    "hicolor/64x64/apps/lanlet.png": "desktop/linux/hicolor/64x64/apps/lanlet.png",
+    "hicolor/128x128/apps/lanlet.png": "desktop/linux/hicolor/128x128/apps/lanlet.png",
+    "hicolor/256x256/apps/lanlet.png": "desktop/linux/hicolor/256x256/apps/lanlet.png",
+    "hicolor/512x512/apps/lanlet.png": "desktop/linux/hicolor/512x512/apps/lanlet.png",
+    "hicolor/scalable/apps/lanlet.svg": "desktop/linux/hicolor/scalable/apps/lanlet.svg"
+  }
+}

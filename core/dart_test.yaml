@@ -1,0 +1,3 @@
+# Integration tests exercise deterministic per-pack loopback ports. Run test
+# files serially so independent stores cannot contend for the same OS listener.
+concurrency: 1

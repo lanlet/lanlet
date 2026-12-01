@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+project=$(cd -- "$(dirname -- "$0")" && pwd)
+if [[ -n "${DART:-}" ]]; then
+  sdk=$DART
+elif [[ -x "$HOME/.local/opt/flutter/bin/dart" ]]; then
+  sdk="$HOME/.local/opt/flutter/bin/dart"
+else
+  sdk=$(command -v dart)
+fi
+if [[ ! -f "$project/core/.dart_tool/package_config.json" ]]; then
+  (cd "$project/core" && "$sdk" pub get --offline) || (cd "$project/core" && "$sdk" pub get)
+fi
+exec "$sdk" "$project/core/bin/lanlet.dart" "$@"

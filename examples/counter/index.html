@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Local counter</title>
+<h1>Local counter</h1><button id="increment">Add one</button> <output id="count"></output>
+<script>
+  const output = document.getElementById('count');
+  output.textContent = localStorage.getItem('count') || '0';
+  document.getElementById('increment').onclick = () => {
+    output.textContent = String(Number(output.textContent) + 1);
+    localStorage.setItem('count', output.textContent);
+  };
+</script></html>

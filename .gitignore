@@ -1,0 +1,18 @@
+# Local tooling, build products, profiles and signing inputs
+.dart_tool/
+.gradle/
+.kotlin/
+build/
+.flutter-plugins-dependencies
+local.properties
+.signing/
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.apk
+*.aab
+*.idsig
+.env
+.env.*
+.lanlet/

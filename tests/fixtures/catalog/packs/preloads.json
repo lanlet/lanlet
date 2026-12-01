@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "firstLaunch": null,
+  "packs": [
+    {
+      "id": "file-album",
+      "version": "1.0.0",
+      "asset": "assets/packs/file-album.zip",
+      "digest": "4eadc01344f76f19a9a6dab06cb8145e90abdb800ef756aba0f7ac16560d3f68"
+    },
+    {
+      "id": "gomoku",
+      "version": "1.0.0",
+      "asset": "assets/packs/gomoku.zip",
+      "digest": "b464f88bd4e0e66d52456cded3591a1e195f891bcfd02ee6196136184e803943"
+    },
+    {
+      "id": "live-im",
+      "version": "1.0.0",
+      "asset": "assets/packs/live-im.zip",
+      "digest": "ff1cf16d80522c830bd6768216a8d892f35f3a9976718e603e8acce5c21a2762"
+    },
+    {
+      "id": "snake-solo",
+      "version": "1.0.0",
+      "asset": "assets/packs/snake-solo.zip",
+      "digest": "bfbe19fe9f8f20549a238e06abafb9fdd6fe75533c6b144f2c8c656c67b16c0e"
+    },
+    {
+      "id": "example.reader",
+      "version": "1.0.0",
+      "asset": "assets/packs/example.reader.zip",
+      "digest": "5659373568f8115c26d1f404769e7f97e3715543e2fcbf0ad3903302b8a6d2dd"
+    }
+  ]
+}

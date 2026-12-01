@@ -1,0 +1,27 @@
+name: lanlet
+description: Local-first Web apps and sharing with Lanlet Core.
+publish_to: none
+version: 0.4.5+15
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  lanlet_core:
+    path: ../core
+  path_provider: ^2.1.6
+  crypto: ^3.0.6
+  pub_semver: ^2.2.0
+  qr_flutter: ^4.1.0
+  mobile_scanner: ^7.5.0
+  material_ui: ^1.11.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/packs/
+    - assets/notices/
+    - assets/pack-icons/

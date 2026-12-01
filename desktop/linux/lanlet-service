@@ -1,0 +1,539 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd -- "$(dirname -- "$0")" && pwd -P)
+unit_dir=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
+unit="$unit_dir/lanlet.service"
+autostart_dropin="$unit_dir/lanlet.service.d/90-lanlet-autostart.conf"
+autostart_state="$unit_dir/.lanlet-autostart-state"
+autostart_link="$unit_dir/default.target.wants/lanlet.service"
+autostart_marker='# X-Lanlet-Autostart-Owned=v1'
+app_data=${XDG_DATA_HOME:-$HOME/.local/share}
+entry="$app_data/applications/org.lanlet.Desktop.desktop"
+
+json_state() {
+  local enabled=false available=false registered=false
+  [[ $1 == 1 ]] && enabled=true
+  [[ $2 == 1 ]] && available=true
+  [[ $3 == 1 ]] && registered=true
+  printf '{"enabled":%s,"available":%s,"registered":%s}\n' "$enabled" "$available" "$registered"
+}
+
+systemd_available() {
+  command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1
+}
+
+owned_file() {
+  [[ -f $1 ]] && IFS= read -r first < "$1" && [[ $first == "$autostart_marker" ]]
+}
+
+legacy_official_unit() {
+  local path=$1
+  local -a lines=()
+  [[ -f $path ]] || return 1
+  mapfile -t lines < "$path"
+  ((${#lines[@]} == 13)) || return 1
+  [[ ${lines[0]} == '[Unit]' &&
+     ${lines[1]} == 'Description=Lanlet personal Host and local desktop management' &&
+     ${lines[2]} == 'After=network.target' && -z ${lines[3]} &&
+     ${lines[4]} == '[Service]' &&
+     ${lines[5]} =~ ^ExecStart=\"(.*)/lanlet\"\ desktop\ --assets\ \"(.*)/desktop\"$ &&
+     ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" &&
+     ${lines[6]} == 'Restart=on-failure' && ${lines[7]} == 'RestartSec=3' &&
+     ${lines[8]} == 'UMask=0077' && ${lines[9]} == 'NoNewPrivileges=yes' &&
+     -z ${lines[10]} && ${lines[11]} == '[Install]' &&
+     ${lines[12]} == 'WantedBy=default.target' ]]
+}
+
+recognized_unit() {
+  owned_file "$1" || legacy_official_unit "$1"
+}
+
+hash_text() {
+  printf '%s' "$1" | sha256sum | cut -d ' ' -f 1
+}
+
+state_link_hash() {
+  local key value
+  [[ -f $autostart_state ]] || return 1
+  while IFS='=' read -r key value; do
+    if [[ $key == symlink_sha256 && $value =~ ^[[:xdigit:]]{64}$ ]]; then
+      printf '%s\n' "$value"
+      return 0
+    fi
+  done < "$autostart_state"
+  return 1
+}
+
+state_profile_hash() {
+  local key value
+  [[ -f $autostart_state ]] || return 1
+  while IFS='=' read -r key value; do
+    if [[ $key == profile_sha256 && $value =~ ^[[:xdigit:]]{64}$ ]]; then
+      printf '%s\n' "$value"
+      return 0
+    fi
+  done < "$autostart_state"
+  return 1
+}
+
+state_matches_current_profile() {
+  local declared
+  [[ -n ${auto_data:-} ]] || return 1
+  declared=$(state_profile_hash || true)
+  [[ -n $declared && $declared == "$(hash_text "$auto_data")" ]]
+}
+
+legacy_matches_current_profile() {
+  [[ -n ${auto_data:-} && $auto_data == "$(realpath -m -- "$HOME/.lanlet")" ]] &&
+    legacy_dropins_keep_default_profile
+}
+
+legacy_dropins_keep_default_profile() {
+  local path folder="$unit_dir/lanlet.service.d"
+  [[ -d $folder ]] || return 0
+  while IFS= read -r -d '' path; do
+    [[ $path == "$autostart_dropin" ]] && continue
+    if grep -Eq -- 'LANLET_DATA|(^|[[:space:]"])--data([=[:space:]"]|$)' "$path"; then return 1; fi
+  done < <(find "$folder" -maxdepth 1 -type f -print0)
+  return 0
+}
+
+link_target_path() {
+  local target
+  [[ -L $autostart_link ]] || return 1
+  target=$(readlink -- "$autostart_link")
+  if [[ $target == /* ]]; then realpath -m -- "$target"
+  else realpath -m -- "$(dirname -- "$autostart_link")/$target"
+  fi
+}
+
+registration_enabled() {
+  local target
+  [[ -L $autostart_link ]] || return 1
+  if state_matches_current_profile; then
+    recorded_current_link || return 1
+    recognized_unit "$(link_target_path)"
+    return
+  fi
+  target=$(link_target_path)
+  legacy_matches_current_profile && legacy_official_unit "$target"
+}
+
+recorded_current_link() {
+  local target expected actual
+  [[ -L $autostart_link ]] && state_matches_current_profile || return 1
+  target=$(readlink -- "$autostart_link")
+  expected=$(state_link_hash || true)
+  actual=$(hash_text "$target")
+  [[ -n $expected && $actual == "$expected" ]]
+}
+
+autostart_registered() {
+  registration_enabled || recorded_current_link || { state_matches_current_profile &&
+    { owned_file "$unit" || owned_file "$autostart_dropin"; }; }
+}
+
+atomic_file() {
+  local target=$1 contents=$2 mode=$3 dir tmp
+  dir=$(dirname -- "$target")
+  mkdir -p "$dir"
+  tmp=$(mktemp "$dir/.lanlet-autostart.XXXXXX")
+  if ! printf '%s' "$contents" > "$tmp" || ! chmod "$mode" "$tmp" || ! mv -f -- "$tmp" "$target"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+}
+
+systemd_quote() {
+  local value=$1
+  value=${value//\\/\\\\}
+  value=${value//\"/\\\"}
+  value=${value//$'\n'/\\n}
+  value=${value//$'\r'/\\r}
+  value=${value//$'\t'/\\t}
+  value=${value//%/%%}
+  quoted="\"$value\""
+}
+
+unit_fragment() {
+  systemctl --user show lanlet.service -p FragmentPath --value 2>/dev/null || true
+}
+
+registration_safe() {
+  local fragment=''
+  [[ -e $autostart_dropin || -L $autostart_dropin ]] && ! owned_file "$autostart_dropin" && return 1
+  fragment=$(unit_fragment)
+  [[ $fragment == /dev/null ]] && return 1
+  if [[ -e $unit || -L $unit ]]; then recognized_unit "$unit" || return 1
+  elif [[ -n $fragment && ( -e $fragment || -L $fragment ) ]]; then recognized_unit "$fragment" || return 1
+  fi
+  if legacy_official_unit "$unit" || { [[ -n $fragment ]] && legacy_official_unit "$fragment"; }; then
+    legacy_dropins_keep_default_profile || return 1
+  fi
+  if owned_file "$unit" || owned_file "$autostart_dropin" || [[ -f $autostart_state ]]; then
+    state_matches_current_profile || return 1
+  fi
+  if [[ -e $autostart_link || -L $autostart_link ]]; then
+    registration_enabled || recorded_current_link || return 1
+  fi
+  return 0
+}
+
+autostart_available() {
+  command -v env flock realpath sha256sum mktemp >/dev/null 2>&1 &&
+    [[ -x $root/lanlet && -d $root/desktop ]] &&
+    systemd_available && registration_safe
+}
+
+emit_state() {
+  local available=$1 enabled=0 registered=0
+  registration_enabled && enabled=1
+  autostart_registered && registered=1
+  json_state "$enabled" "$available" "$registered"
+}
+
+remove_autostart_link() {
+  registration_enabled || recorded_current_link || return 1
+  rm -f -- "$autostart_link"
+}
+
+other_links_reference_user_unit() {
+  local path target target_path unit_path
+  [[ -e $unit || -L $unit ]] || return 1
+  unit_path=$(realpath -m -- "$unit")
+  while IFS= read -r -d '' path; do
+    [[ $path == "$autostart_link" ]] && continue
+    target=$(readlink -- "$path")
+    if [[ $target == /* ]]; then target_path=$(realpath -m -- "$target")
+    else target_path=$(realpath -m -- "$(dirname -- "$path")/$target")
+    fi
+    [[ $target_path == "$unit_path" ]] && return 0
+  done < <(find "$unit_dir" -mindepth 2 -type l -name lanlet.service -print0 2>/dev/null)
+  return 1
+}
+
+remove_owned_autostart_files() {
+  owned_file "$autostart_dropin" && rm -f -- "$autostart_dropin"
+  rmdir -- "$(dirname -- "$autostart_dropin")" 2>/dev/null || true
+  if owned_file "$unit" && ! other_links_reference_user_unit; then rm -f -- "$unit"; fi
+  return 0
+}
+
+remove_current_autostart_files() {
+  state_matches_current_profile || return 0
+  remove_owned_autostart_files
+}
+
+state_owned_registration() {
+  [[ -n $(state_profile_hash || true) && -n $(state_link_hash || true) ]]
+}
+
+legacy_owned_link() {
+  local target expected actual
+  [[ -L $autostart_link ]] || return 1
+  target=$(readlink -- "$autostart_link")
+  if state_owned_registration; then
+    expected=$(state_link_hash)
+    actual=$(hash_text "$target")
+    [[ $actual == "$expected" ]] && return 0
+  fi
+  recognized_unit "$(link_target_path)"
+}
+
+legacy_disable_autostart() {
+  local manager=0 changed=0 recognized=0 fragment=''
+  systemd_available && manager=1
+  [[ -d $unit_dir ]] || { echo 'Lanlet sign-in startup is not installed.' >&2; return 1; }
+  exec 9< "$unit_dir"
+  flock -x 9
+
+  state_owned_registration && recognized=1
+  owned_file "$unit" && recognized=1
+  owned_file "$autostart_dropin" && recognized=1
+  legacy_official_unit "$unit" && recognized=1
+  if [[ $manager == 1 ]]; then
+    fragment=$(unit_fragment)
+    [[ -n $fragment ]] && legacy_official_unit "$fragment" && recognized=1
+  fi
+
+  if [[ -e $autostart_link || -L $autostart_link ]]; then
+    if ! legacy_owned_link; then
+      echo 'Refusing to disable an unrecognized same-named systemd registration.' >&2
+      return 1
+    fi
+    rm -f -- "$autostart_link"
+    changed=1
+    recognized=1
+  fi
+  if [[ $recognized == 0 ]]; then
+    echo 'Refusing to modify an unrecognized lanlet.service.' >&2
+    return 1
+  fi
+
+  if state_owned_registration || owned_file "$unit" || owned_file "$autostart_dropin"; then
+    remove_owned_autostart_files
+    rm -f -- "$autostart_state"
+    changed=1
+  fi
+  if [[ $manager == 1 && $changed == 1 ]]; then systemctl --user daemon-reload >/dev/null; fi
+}
+
+rollback_owned_config() {
+  local rollback=$1
+  if [[ -f $rollback/unit ]]; then cp -p -- "$rollback/unit" "$unit"
+  else owned_file "$unit" && rm -f -- "$unit"
+  fi
+  if [[ -f $rollback/dropin ]]; then
+    mkdir -p "$(dirname -- "$autostart_dropin")"
+    cp -p -- "$rollback/dropin" "$autostart_dropin"
+  else owned_file "$autostart_dropin" && rm -f -- "$autostart_dropin"
+  fi
+  if [[ -f $rollback/state ]]; then cp -p -- "$rollback/state" "$autostart_state"
+  else rm -f -- "$autostart_state"
+  fi
+  rm -f -- "$rollback/unit" "$rollback/dropin" "$rollback/state"
+  rmdir -- "$rollback" 2>/dev/null || true
+  systemctl --user daemon-reload >/dev/null 2>&1 || true
+  return 0
+}
+
+parse_autostart_options() {
+  auto_data=''; auto_port=''; auto_catalog_port=''
+  while (($#)); do
+    case $1 in
+      --data)
+        (($# >= 2)) || return 2
+        auto_data=$2; shift 2 ;;
+      --port)
+        (($# >= 2)) || return 2
+        auto_port=$2; shift 2 ;;
+      --catalog-port)
+        (($# >= 2)) || return 2
+        auto_catalog_port=$2; shift 2 ;;
+      *) return 2 ;;
+    esac
+  done
+  [[ -n $auto_data && $auto_port =~ ^[0-9]{1,5}$ && $auto_catalog_port =~ ^[0-9]{1,5}$ ]] || return 2
+  ((10#$auto_port >= 1 && 10#$auto_port <= 65535)) || return 2
+  ((10#$auto_catalog_port >= 1 && 10#$auto_catalog_port <= 65535)) || return 2
+  auto_data=$(realpath -m -- "$auto_data")
+}
+
+autostart_status() {
+  local available=0
+  autostart_available && available=1
+  emit_state "$available"
+}
+
+autostart_enable() {
+  local fragment='' base='' override='' link_target link_hash rollback
+  if ! parse_autostart_options "$@"; then
+    echo 'Usage: lanlet-service autostart enable --data DIR --port N --catalog-port N' >&2
+    return 2
+  fi
+  if ! autostart_available; then
+    emit_state 0
+    echo 'Lanlet sign-in startup is unavailable or conflicts with an existing registration.' >&2
+    return 1
+  fi
+  mkdir -p "$unit_dir"
+  exec 9< "$unit_dir"
+  flock -x 9
+  if ! registration_safe; then
+    emit_state 0
+    echo 'A different registration won the concurrent update.' >&2
+    return 1
+  fi
+  rollback=$(mktemp -d "$unit_dir/.lanlet-autostart-rollback.XXXXXX")
+  owned_file "$unit" && cp -p -- "$unit" "$rollback/unit"
+  owned_file "$autostart_dropin" && cp -p -- "$autostart_dropin" "$rollback/dropin"
+  [[ -f $autostart_state ]] && cp -p -- "$autostart_state" "$rollback/state"
+
+  local env_path
+  env_path=$(realpath -m -- "$(command -v env)")
+  systemd_quote "$root/lanlet"; local executable=$quoted
+  systemd_quote "$auto_data"; local data=$quoted
+  systemd_quote "$root/desktop"; local assets=$quoted
+  local command="ExecStart=:$env_path -- $executable --data $data desktop --assets $assets --port $((10#$auto_port)) --catalog-port $((10#$auto_catalog_port))"
+  base="$autostart_marker
+[Unit]
+Description=Lanlet personal Host and local desktop management
+After=network.target
+
+[Service]
+$command
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
+"
+  override="$autostart_marker
+[Service]
+ExecStart=
+$command
+"
+
+  fragment=$(unit_fragment)
+  if owned_file "$unit" || { [[ ! -e $unit && ! -L $unit ]] && { [[ -z $fragment ]] || [[ ! -e $fragment && ! -L $fragment ]]; }; }; then
+    if ! atomic_file "$unit" "$base" 0644; then rollback_owned_config "$rollback"; emit_state 0; return 1; fi
+    owned_file "$autostart_dropin" && rm -f -- "$autostart_dropin"
+    rmdir -- "$(dirname -- "$autostart_dropin")" 2>/dev/null || true
+  else
+    if [[ -e $autostart_dropin || -L $autostart_dropin ]] && ! owned_file "$autostart_dropin"; then
+      rollback_owned_config "$rollback"
+      emit_state 0
+      echo "Refusing to replace non-Lanlet drop-in: $autostart_dropin" >&2
+      return 1
+    fi
+    if ! atomic_file "$autostart_dropin" "$override" 0644; then rollback_owned_config "$rollback"; emit_state 0; return 1; fi
+  fi
+
+  if ! systemctl --user daemon-reload >/dev/null; then
+    rollback_owned_config "$rollback"
+    emit_state 0
+    return 1
+  fi
+  fragment=$(unit_fragment)
+  [[ -n $fragment && $fragment != /dev/null ]] || fragment=$unit
+  if [[ ! -e $fragment && ! -L $fragment ]]; then
+    rollback_owned_config "$rollback"
+    emit_state 0
+    echo 'systemd did not load lanlet.service.' >&2
+    return 1
+  fi
+  mkdir -p "$(dirname -- "$autostart_link")"
+  if [[ -e $autostart_link && ! -L $autostart_link ]]; then
+    rollback_owned_config "$rollback"
+    emit_state 0
+    echo "Refusing to replace non-symlink registration: $autostart_link" >&2
+    return 1
+  fi
+  link_target=$fragment
+  link_hash=$(hash_text "$link_target")
+  local profile_hash
+  profile_hash=$(hash_text "$auto_data")
+  if ! atomic_file "$autostart_state" "version=1
+profile_sha256=$profile_hash
+symlink_sha256=$link_hash
+" 0600; then rollback_owned_config "$rollback"; emit_state 0; return 1; fi
+  local temporary_link="$autostart_link.tmp.$$.$RANDOM"
+  if ! ln -s -- "$link_target" "$temporary_link" || ! mv -Tf -- "$temporary_link" "$autostart_link"; then
+    rm -f -- "$temporary_link"
+    rollback_owned_config "$rollback"
+    emit_state 0
+    return 1
+  fi
+  rm -f -- "$rollback/unit" "$rollback/dropin" "$rollback/state"
+  rmdir -- "$rollback" 2>/dev/null || true
+  json_state 1 1 1
+}
+
+autostart_disable() {
+  local manager=0 available=0 changed=0
+  systemd_available && manager=1
+  if [[ -d $unit_dir ]]; then
+    exec 9< "$unit_dir"
+    flock -x 9
+    if remove_autostart_link; then changed=1; fi
+    if state_matches_current_profile; then
+      remove_current_autostart_files
+      rm -f -- "$autostart_state"
+      changed=1
+    fi
+    if [[ $manager == 1 && $changed == 1 ]] && ! systemctl --user daemon-reload >/dev/null; then
+      emit_state 0
+      return 1
+    fi
+  fi
+  if ! registration_safe; then
+    emit_state 0
+    echo 'A different or unrecognized systemd registration was preserved.' >&2
+    return 1
+  fi
+  autostart_available && available=1
+  if autostart_registered; then
+    emit_state "$available"
+    echo 'Could not safely remove the Lanlet sign-in registration.' >&2
+    return 1
+  fi
+  emit_state "$available"
+}
+
+session_url() {
+  local invocation
+  invocation=$(systemctl --user show lanlet.service -p InvocationID --value)
+  [[ $invocation =~ ^[[:xdigit:]]{32}$ ]] || return 1
+  journalctl --user -u lanlet.service "_SYSTEMD_INVOCATION_ID=$invocation" -o cat --no-pager | sed -n 's/^Lanlet Desktop //p' | tail -1
+}
+case ${1:-help} in
+ install)
+  mkdir -p "$unit_dir"
+  # systemd command-line quoting: escape percent specifiers, quotes and slashes.
+  escaped=${root//\\/\\\\}; escaped=${escaped//\"/\\\"}; escaped=${escaped//%/%%}
+  cat > "$unit" <<UNIT
+[Unit]
+Description=Lanlet personal Host and local desktop management
+After=network.target
+
+[Service]
+ExecStart="$escaped/lanlet" desktop --assets "$escaped/desktop"
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
+UNIT
+  mkdir -p "$(dirname "$entry")" "$app_data/icons/hicolor"
+  cp -R "$root/hicolor/." "$app_data/icons/hicolor/"
+  # Desktop Entry quoting is parsed twice, unlike a shell command line.
+  python3 - "$entry" "$root/lanlet-service" <<'PYTHON'
+import sys
+from pathlib import Path
+arg = sys.argv[2]
+for ch in ('\\', '"', chr(36), chr(96)):
+    arg = arg.replace(ch, '\\' + ch)
+arg = arg.replace('\\', '\\\\').replace('%', '%%')
+Path(sys.argv[1]).write_text('[Desktop Entry]\nType=Application\nName=Lanlet\nName[zh_CN]=Lanlet 邻站\n'
+                            + 'Exec="' + arg + '" launch\nIcon=lanlet\nTerminal=false\nCategories=Utility;\n')
+PYTHON
+  systemctl --user daemon-reload
+  echo 'Installed. Run ./lanlet-service start. Autostart is opt-in: ./lanlet-service enable.'
+  ;;
+ start|stop|restart|status) systemctl --user "$1" lanlet.service ;;
+ enable) systemctl --user enable lanlet.service ;;
+ disable) legacy_disable_autostart ;;
+ autostart)
+  action=${2:-}; shift 2 || true
+  case $action in
+    status)
+      parse_autostart_options "$@" || { echo 'Usage: lanlet-service autostart status --data DIR --port N --catalog-port N' >&2; exit 2; }
+      autostart_status ;;
+    enable) autostart_enable "$@" ;;
+    disable)
+      parse_autostart_options "$@" || { echo 'Usage: lanlet-service autostart disable --data DIR --port N --catalog-port N' >&2; exit 2; }
+      autostart_disable ;;
+    *) echo 'Usage: lanlet-service autostart status|enable|disable --data DIR --port N --catalog-port N' >&2; exit 2 ;;
+  esac ;;
+ open) session_url ;;
+ launch)
+  systemctl --user start lanlet.service
+  for attempt in {1..30}; do
+    url=$(session_url || true)
+    if [[ $url =~ ^http://127\.0\.0\.1:[0-9]+/#[A-Za-z0-9_=-]+$ ]]; then
+      if command -v xdg-open >/dev/null; then exec xdg-open "$url"; else exec gio open "$url"; fi
+    fi
+    sleep 0.25
+  done
+  echo 'Lanlet is still starting; try again.' >&2; exit 1 ;;
+
+ uninstall) systemctl --user disable --now lanlet.service; rm -f "$unit" "$entry"
+  remove_owned_autostart_files; rm -f -- "$autostart_state"
+  while IFS= read -r -d '' icon; do rm -f "$app_data/icons/hicolor/${icon#"$root/hicolor/"}"; done < <(find "$root/hicolor" -type f -name 'lanlet.*' -print0)
+  systemctl --user daemon-reload ;;
+ *) echo 'Usage: lanlet-service install|start|stop|restart|status|enable|disable|open|launch|uninstall|autostart' ;;
+esac
