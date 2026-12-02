@@ -11,3 +11,8 @@ python3 mobile/tool/build_apk.py --application-id org.example.ownapp --build-num
 ```
 
 Replace the example ID with your own. For updates retain the same ID, signing certificate and a higher build number. The default preload manifest is empty. Repeat `--pack path/to/authorized.lanlet` to include permitted files; optionally pass `--first-launch pack.id`. Inspect the adjacent `.apk.json` and verify with Android SDK `apksigner verify --print-certs build/ownapp.apk`. Android WebViews and user libraries stay local to this installation. Settings and the scanner itself link to the bilingual scanner privacy notice.
+
+
+## Uninstall on Android
+
+Save any app-specific files or progress you want to keep. Long-press the main app icon and select Uninstall, or use Android Settings → Apps → your app → Uninstall. Android removes private packs, settings, saved passwords, identity and WebView data. A pack export preserves the software. Received files in Downloads, exported files and downloaded APKs can be deleted separately. Long-press any remaining pack shortcut to remove it.
