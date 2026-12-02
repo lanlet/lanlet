@@ -32,6 +32,10 @@ py -3 tools/build-portable.py --platform windows --version 0.4.7 --no-packs --ou
 
 The Windows builder uses a native Windows x64 Dart SDK and the system .NET Framework 4.x C# compiler. Pass `--dart PATH` if the native SDK executable is outside PATH. On Linux use Python 3.9+ and Linux x64 Dart. Add `--offline` to use a previously populated dependency cache. To ship authorized packs, replace `--no-packs` with repeated `--pack path/to/file.lanlet` and optionally `--first-launch pack.id`. Windows signature and publisher identity must be supplied separately by the builder. The launchers retain Lanlet's product, profile, single-instance and autostart identifiers. Use a separate test OS account for side-by-side trials. A co-installable fork needs its own identifiers, data locations and registration names on both desktop platforms.
 
+## Back up or uninstall
+
+This published source snapshot builds the earlier desktop layout. For Windows or Linux installations built from it, turn off sign-in startup, stop the Host, and save the data folder before removing program files. Its default location is `%LOCALAPPDATA%\Lanlet` on Windows or `~/.lanlet` on Linux. A standalone Windows CLI defaults to `%USERPROFILE%\.lanlet`. If you set `--data` or `LANLET_DATA`, use that directory. On Android, save app-specific files and then uninstall through Android app information. [Desktop removal and migration](desktop/README.md#back-up-migrate-or-uninstall) · [Android removal](mobile/README.md#uninstall-on-android) · [中文说明](https://lanlet.org/docs/#uninstall)
+
 ## Verify
 
 ```sh
